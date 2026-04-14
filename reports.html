@@ -5,8 +5,18 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Отчеты | LAN Admin</title>
     <link rel="stylesheet" href="styles.css" />
+   <link rel="icon" href="pic/favicon.ico">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.8.0/sql-wasm.js"></script>
     <script src="scripts/database.js"></script>
+    <script>
+      // Auth check - redirect to login if not authenticated
+      (function() {
+        const currentUser = localStorage.getItem('lanAdminCurrentUser');
+        if (!currentUser) {
+          window.location.href = 'index.html';
+        }
+      })();
+    </script>
   </head>
   <body>
     <div class="app">
@@ -25,10 +35,6 @@
         <h2>Отчеты за день</h2>
         <div class="cards">
           <article class="card">
-            <p>Аренда PC</p>
-            <h3 id="pcRevenueTotal">0 ₽</h3>
-          </article>
-          <article class="card">
             <p>Продажи еды и пополнение</p>
             <h3 id="fridgeRevenueTotal">0 ₽</h3>
           </article>
@@ -41,14 +47,6 @@
           <h3>Данные дневной выручки</h3>
           <form id="revenueForm" class="report-form">
             <label>
-              Аренда PC наличными (₽)
-              <input id="pcRevenueCashInput" type="number" min="0" step="100" value="0" readonly />
-            </label>
-            <label>
-              Аренда PC картой (₽)
-              <input id="pcRevenueCardInput" type="number" min="0" step="100" value="0" readonly />
-            </label>
-            <label>
               Продажи холодильника наличными (₽)
               <input id="fridgeRevenueCashInput" type="number" min="0" step="50" value="0" readonly />
             </label>
@@ -58,8 +56,61 @@
             </label>
           </form>
         </div>
+
+        <div class="panel shift-panel">
+          <h3>Управление сменой</h3>
+          <button id="closeShiftBtn" class="close-shift-btn">Закрыть смену</button>
+        </div>
       </main>
     </div>
+    <!-- Close Shift Modal -->
+    <div id="closeShiftModal" class="modal-overlay hidden">
+      <div class="modal-box">
+        <h3>Закрытие смены</h3>
+        <p class="modal-text">Общая сумма заработка за смену:</p>
+        <p id="shiftTotalAmount" class="shift-total">0 ₽</p>
+        <div class="modal-buttons">
+          <button id="confirmCloseShift" class="modal-btn confirm">Подтвердить</button>
+          <button id="cancelCloseShift" class="modal-btn cancel">Отмена</button>
+        </div>
+      </div>
+    </div>
+
     <script src="scripts/reports.js"></script>
+    <script>
+      function parseRubText(value) {
+        const numeric = String(value || '').replace(/[^\d.-]/g, '');
+        return Number(numeric || 0);
+      }
+
+      // Close Shift functionality
+      document.getElementById('closeShiftBtn').addEventListener('click', function() {
+        const fridgeTotal = parseInt(document.getElementById('fridgeRevenueCashInput').value) + parseInt(document.getElementById('fridgeRevenueCardInput').value);
+        const dayTotal = parseRubText(document.getElementById('dayTotal').textContent) || fridgeTotal;
+        
+        document.getElementById('shiftTotalAmount').textContent = dayTotal.toLocaleString('ru-RU') + ' ₽';
+        document.getElementById('closeShiftModal').classList.remove('hidden');
+      });
+
+      document.getElementById('cancelCloseShift').addEventListener('click', function() {
+        document.getElementById('closeShiftModal').classList.add('hidden');
+      });
+
+      document.getElementById('confirmCloseShift').addEventListener('click', function() {
+        // Close shift, logout and redirect to login page
+        if (window.db && window.db.initialized) {
+          window.db.closeShift();
+          window.db.logout();
+        }
+        window.location.href = 'index.html';
+      });
+
+      // Close modal when clicking outside
+      document.getElementById('closeShiftModal').addEventListener('click', function(e) {
+        if (e.target === this) {
+          this.classList.add('hidden');
+        }
+      });
+    </script>
   </body>
 </html>

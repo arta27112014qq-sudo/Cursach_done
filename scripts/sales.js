@@ -40,26 +40,14 @@ function formatRub(value) {
   return `${Number(value || 0).toLocaleString("ru-RU")} ₽`;
 }
 
+function normalizePaymentMethod(paymentMethod) {
+  if (paymentMethod === "card" || paymentMethod === "Картой") return "card";
+  return "cash";
+}
+
 function updateReportFromSales(paymentMethod, foodTotal, topupAmount) {
   // Sales are now automatically recorded in database through createFridgeSale
   console.log(`Sales recorded: ${foodTotal} ₽ via ${paymentMethod}`);
-  
-  // Обновляем поля на странице отчета если она открыта
-  if (document.getElementById('pcRevenueCashInput')) {
-    document.getElementById('pcRevenueCashInput').value = report.pcRevenueCash;
-    document.getElementById('pcRevenueCardInput').value = report.pcRevenueCard;
-    document.getElementById('fridgeRevenueCashInput').value = report.fridgeRevenueCash;
-    document.getElementById('fridgeRevenueCardInput').value = report.fridgeRevenueCard;
-    
-    // Обновляем отображение totals
-    const pcTotal = report.pcRevenueCash + report.pcRevenueCard;
-    const fridgeTotal = report.fridgeRevenueCash + report.fridgeRevenueCard;
-    const dayTotal = pcTotal + fridgeTotal;
-    
-    document.getElementById("pcRevenueTotal").textContent = formatRub(pcTotal);
-    document.getElementById("fridgeRevenueTotal").textContent = formatRub(fridgeTotal);
-    document.getElementById("dayTotal").textContent = formatRub(dayTotal);
-  }
 }
 
 function loadReport() {
@@ -146,13 +134,25 @@ function renderSales() {
 
   document.querySelectorAll(".add-cart-btn").forEach((button) => {
     button.addEventListener("click", () => {
+      const note = document.getElementById("checkoutNote");
       const index = Number(button.dataset.index);
       const item = salesState[index];
       const qtyInput = document.querySelector(`.sale-qty[data-index="${index}"]`);
       const qty = Math.max(1, Number(qtyInput.value || 1));
+      const alreadyInCart = Number(cart[index] || 0);
+      const availableToAdd = item.quantity - alreadyInCart;
       if (item.quantity <= 0) return;
-      if (qty > item.quantity) return;
-      cart[index] = Number(cart[index] || 0) + qty;
+      if (availableToAdd <= 0) {
+        note.textContent = `Нельзя добавить больше: ${item.name} уже в корзине на весь остаток (${item.quantity} шт.).`;
+        return;
+      }
+      if (qty > availableToAdd) {
+        note.textContent = `Можно добавить максимум ${availableToAdd} шт. товара "${item.name}".`;
+        qtyInput.value = String(availableToAdd);
+        return;
+      }
+      cart[index] = alreadyInCart + qty;
+      note.textContent = `Добавлено в чек: ${item.name} × ${qty}.`;
       renderCart();
     });
   });
@@ -187,6 +187,7 @@ function renderCart() {
 function checkout() {
   const note = document.getElementById("checkoutNote");
   const paymentMethod = document.getElementById("paymentMethod").value;
+  const normalizedPaymentMethod = normalizePaymentMethod(paymentMethod);
   const topupAmount = Number(document.getElementById("topupAmount").value || 0);
   const topupPc = document.getElementById("topupPc").value;
   const cartEntries = Object.entries(cart);
@@ -232,14 +233,14 @@ function checkout() {
       }
       
       // Create sale record in database
-      window.db.createFridgeSale(item.id, qty, 'Customer');
+      window.db.createFridgeSale(item.id, qty, 'Customer', normalizedPaymentMethod);
     }
 
     if (topupAmount > 0 && topupPc) {
       // Get PC ID and update balance
       const dbPc = window.db.query('SELECT * FROM pcs WHERE name = ?', [topupPc])[0];
       if (dbPc) {
-        window.db.topupPcBalance(dbPc.id, topupAmount);
+        window.db.topupPcBalance(dbPc.id, topupAmount, normalizedPaymentMethod);
       }
     }
   } catch (error) {

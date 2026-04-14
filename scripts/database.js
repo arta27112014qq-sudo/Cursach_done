@@ -1,5 +1,5 @@
 // Database manager for LAN Admin Panel using sql.js
-const DB_SCHEMA_VERSION = '11';
+const DB_SCHEMA_VERSION = '13';
 class DatabaseManager {
     constructor() {
         this.db = null;
@@ -30,6 +30,8 @@ class DatabaseManager {
                 await this.initFromSqlFile();
                 localStorage.setItem('lanAdminDbVersion', DB_SCHEMA_VERSION);
             }
+
+            this.ensureSchema();
 
             this.initialized = true;
             console.log('Database initialized successfully');
@@ -127,10 +129,29 @@ class DatabaseManager {
                 description TEXT,
                 payment_time TEXT DEFAULT CURRENT_TIMESTAMP,
                 reference_id INTEGER,
-                customer_name TEXT
+                customer_name TEXT,
+                payment_method TEXT DEFAULT 'cash' CHECK (payment_method IN ('cash', 'card'))
+            );
+            CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username TEXT NOT NULL UNIQUE,
+                password TEXT NOT NULL,
+                role TEXT DEFAULT 'admin' CHECK (role IN ('admin', 'manager')),
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP
             );
         `;
         this.db.exec(tables);
+    }
+
+    ensureSchema() {
+        const paymentColumns = this.query('PRAGMA table_info(payments)');
+        const hasPaymentMethod = paymentColumns.some((col) => col.name === 'payment_method');
+        if (!hasPaymentMethod) {
+            this.run(`
+                ALTER TABLE payments
+                ADD COLUMN payment_method TEXT DEFAULT 'cash'
+            `);
+        }
     }
 
     save() {
@@ -175,6 +196,13 @@ class DatabaseManager {
         }
     }
 
+    normalizePaymentMethod(paymentMethod) {
+        if (typeof paymentMethod !== 'string') return 'cash';
+        const normalized = paymentMethod.trim().toLowerCase();
+        if (normalized === 'card' || normalized.includes('карт')) return 'card';
+        return 'cash';
+    }
+
     // PC Management
     getPcs() {
         return this.query('SELECT * FROM pcs ORDER BY name');
@@ -192,17 +220,18 @@ class DatabaseManager {
         this.run(sql, params);
     }
 
-    topupPcBalance(pcId, amount) {
+    topupPcBalance(pcId, amount, paymentMethod = 'cash') {
         if (amount <= 0) throw new Error('Amount must be positive');
+        const normalizedPaymentMethod = this.normalizePaymentMethod(paymentMethod);
         
         // Update PC balance
         this.run('UPDATE pcs SET balance = balance + ? WHERE id = ?', [amount, pcId]);
         
         // Add payment record
         this.run(`
-            INSERT INTO payments (type, amount, description, reference_id, customer_name)
-            VALUES (?, ?, ?, ?, ?)
-        `, ['topup', amount, `PC balance topup: +${amount} ₽`, pcId, 'Customer']);
+            INSERT INTO payments (type, amount, description, reference_id, customer_name, payment_method)
+            VALUES (?, ?, ?, ?, ?, ?)
+        `, ['topup', amount, `PC balance topup: +${amount} ₽`, pcId, 'Customer', normalizedPaymentMethod]);
     }
 
     getPcBalance(pcId) {
@@ -247,7 +276,8 @@ class DatabaseManager {
         this.run('UPDATE fridge_items SET quantity = ?, price = ? WHERE id = ?', [quantity, price, id]);
     }
 
-    createFridgeSale(itemId, quantity, customerName) {
+    createFridgeSale(itemId, quantity, customerName, paymentMethod = 'cash') {
+        const normalizedPaymentMethod = this.normalizePaymentMethod(paymentMethod);
         // Get item info - ensure itemId is integer
         const id = parseInt(itemId, 10);
         console.log('Creating fridge sale:', { itemId, id, quantity, customerName, originalType: typeof itemId });
@@ -270,9 +300,9 @@ class DatabaseManager {
         
         // Add payment record
         this.run(`
-            INSERT INTO payments (type, amount, description, reference_id, customer_name)
-            VALUES (?, ?, ?, ?, ?)
-        `, ['fridge_sale', totalPrice, `Sale: ${item.name} x${quantity}`, this.getLastInsertId(), customerName]);
+            INSERT INTO payments (type, amount, description, reference_id, customer_name, payment_method)
+            VALUES (?, ?, ?, ?, ?, ?)
+        `, ['fridge_sale', totalPrice, `Sale: ${item.name} x${quantity}`, this.getLastInsertId(), customerName, normalizedPaymentMethod]);
     }
 
     // Reports
@@ -292,6 +322,37 @@ class DatabaseManager {
     getLastInsertId() {
         const result = this.query('SELECT last_insert_rowid() as id');
         return result[0].id;
+    }
+
+    // User Authentication
+    verifyUser(username, password) {
+        const result = this.query('SELECT * FROM users WHERE username = ? AND password = ?', [username, password]);
+        return result.length > 0 ? result[0] : null;
+    }
+
+    getCurrentUser() {
+        const userData = localStorage.getItem('lanAdminCurrentUser');
+        return userData ? JSON.parse(userData) : null;
+    }
+
+    setCurrentUser(user) {
+        if (user) {
+            localStorage.setItem('lanAdminCurrentUser', JSON.stringify(user));
+        } else {
+            localStorage.removeItem('lanAdminCurrentUser');
+        }
+    }
+
+    logout() {
+        localStorage.removeItem('lanAdminCurrentUser');
+        // Clear diagram data if function exists
+        if (typeof window.clearDiagramData === 'function') {
+            window.clearDiagramData();
+        }
+    }
+
+    closeShift() {
+        this.run('DELETE FROM payments');
     }
 
     // Sessions
@@ -323,9 +384,9 @@ class DatabaseManager {
             
             // Add payment record
             this.run(`
-                INSERT INTO payments (type, amount, description, reference_id, customer_name)
-                VALUES (?, ?, ?, ?, ?)
-            `, ['pc_session', cost, `PC Session: ${duration} minutes`, sessionId, session.user_name]);
+                INSERT INTO payments (type, amount, description, reference_id, customer_name, payment_method)
+                VALUES (?, ?, ?, ?, ?, ?)
+            `, ['pc_session', cost, `PC Session: ${duration} minutes`, sessionId, session.user_name, 'cash']);
             
             // Update PC status to available
             this.run('UPDATE pcs SET status = ?, current_user = NULL, session_start_time = NULL WHERE id = ?', 

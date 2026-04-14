@@ -82,7 +82,17 @@ CREATE TABLE IF NOT EXISTS payments (
     description TEXT,
     payment_time TEXT DEFAULT CURRENT_TIMESTAMP,
     reference_id INTEGER, -- ID of the related record
-    customer_name TEXT
+    customer_name TEXT,
+    payment_method TEXT DEFAULT 'cash' CHECK (payment_method IN ('cash', 'card'))
+);
+
+-- Users table for admin authentication
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT NOT NULL UNIQUE,
+    password TEXT NOT NULL,
+    role TEXT DEFAULT 'admin' CHECK (role IN ('admin', 'manager')),
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
 
 -- Insert default data - 21 PCs: 7 VIP, 7 Комфорт, 7 Стандарт
@@ -130,3 +140,7 @@ INSERT OR IGNORE INTO fridge_items (name, quantity, price, category, image) VALU
     ('Chips', 0, 140.00, 'snacks', 'pic/Chips.jpg'),
     ('Nuts', 0, 130.00, 'snacks', 'pic/Nuts.jpg'),
     ('Cookies', 0, 100.00, 'snacks', 'pic/Food.jpg');
+
+-- Insert default admin user (password: admin123)
+INSERT OR IGNORE INTO users (username, password, role) VALUES 
+    ('admin', 'admin123', 'admin');

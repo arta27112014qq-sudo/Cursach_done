@@ -1,6 +1,33 @@
 // Diagram module now uses SQLite database instead of localStorage
 let transactions = [];
 
+function normalizePaymentMethod(paymentMethod) {
+  const normalized = String(paymentMethod || "").trim().toLowerCase();
+  if (normalized === "card" || normalized.includes("карт")) return "card";
+  return "cash";
+}
+
+// Global function to clear diagram data (called from logout)
+window.clearDiagramData = function() {
+  transactions = [];
+  if (typeof paymentChart !== 'undefined' && paymentChart) {
+    paymentChart.data.datasets[0].data = [0, 0, 0];
+    paymentChart.update();
+  }
+  if (typeof timelineChart !== 'undefined' && timelineChart) {
+    timelineChart.data.labels = [];
+    timelineChart.data.datasets.forEach(ds => ds.data = []);
+    timelineChart.update();
+  }
+  // Clear display values
+  const cashTotal = document.getElementById('cashTotal');
+  const cardTotal = document.getElementById('cardTotal');
+  const foodTotal = document.getElementById('foodTotal');
+  if (cashTotal) cashTotal.textContent = '0 ₽';
+  if (cardTotal) cardTotal.textContent = '0 ₽';
+  if (foodTotal) foodTotal.textContent = '0 ₽';
+};
+
 // Wait for database to be ready before loading transactions
 function initDiagramPage() {
   if (window.db && window.db.initialized) {
@@ -20,10 +47,11 @@ function loadTransactionsFromDatabase() {
     // Преобразуем данные из БД в нужный формат
     transactions = dbPayments.map(p => {
       const paymentDate = new Date(p.payment_time);
+      const paymentMethod = normalizePaymentMethod(p.payment_method);
       return {
         date: paymentDate.toISOString().split('T')[0],
         time: paymentDate.toTimeString().slice(0, 5),
-        type: p.type === 'fridge_sale' ? 'food' : (p.type === 'pc_session' ? 'cash' : 'card'),
+        type: p.type === 'fridge_sale' ? 'food' : paymentMethod,
         amount: Number(p.amount)
       };
     });
